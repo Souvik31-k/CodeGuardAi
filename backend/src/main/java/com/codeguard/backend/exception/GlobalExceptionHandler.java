@@ -49,4 +49,9 @@ public class GlobalExceptionHandler {
     public ResponseEntity<String> handleGitHubClientException(GitHubClientExcpetion e) {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
     }
+
+    @ExceptionHandler(WorkSpaceCopyException.class)
+    public ResponseEntity<String> handleWorkSpaceCopyException(WorkSpaceCopyException e) {
+        return new ResponseEntity<String>(HttpStatus.UNAUTHORIZED);
+    }
 }

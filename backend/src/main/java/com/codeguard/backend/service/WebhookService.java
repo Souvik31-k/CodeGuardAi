@@ -17,8 +17,6 @@ import com.codeguard.backend.github.service.GitHubPullRequestService;
 import com.codeguard.backend.model.CodeRepository;
 import com.codeguard.backend.model.ReviewRun;
 import com.codeguard.backend.orchestration.model.ChangedFile;
-import com.codeguard.backend.orchestration.model.ReviewResult;
-import com.codeguard.backend.orchestration.model.ReviewResult.ReviewStatus;
 import com.codeguard.backend.orchestration.service.ReviewGraphService;
 import com.codeguard.backend.repository.CodeRepositoryRepository;
 import com.codeguard.backend.service.encryption.EncryptionService;
@@ -28,6 +26,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Service
 public class WebhookService {
+
     // Telling where the log in comming from. Right Now it is comming from the
     // WebhookService
     private static final Logger log = LoggerFactory.getLogger(WebhookService.class);
@@ -37,19 +36,22 @@ public class WebhookService {
     private final CodeRepositoryRepository codeRepository;
     private final EncryptionService encryptionService;
     private final ReviewRunService reviewRunService;
-    private final ReviewGraphService reviewGraphService;
     private final GitHubPullRequestService gitHubPullRequestService;
+    private final ReviewRunExecutor reviewRunExecutor;
 
     WebhookService(ObjectMapper mapper, CodeRepositoryRepository codeRepository, SignatureVerifier signatureVerifier,
             EncryptionService encryptionService, ReviewRunService reviewRunService,
-            ReviewGraphService reviewGraphService, GitHubPullRequestService gitHubPullRequestService) {
+            ReviewGraphService reviewGraphService, GitHubPullRequestService gitHubPullRequestService,
+            ReviewRunExecutor reviewRunExecutor) {
+
         this.mapper = mapper;
         this.codeRepository = codeRepository;
         this.signatureVerifier = signatureVerifier;
         this.encryptionService = encryptionService;
         this.reviewRunService = reviewRunService;
-        this.reviewGraphService = reviewGraphService;
         this.gitHubPullRequestService = gitHubPullRequestService;
+        this.reviewRunExecutor = reviewRunExecutor;
+
     }
 
     public void handleWebhook(String event, String signature, String delivery, String payload) {
@@ -206,11 +208,12 @@ public class WebhookService {
                 log.info(
                         "Skipping ReviewRun {} because no changed files were found.",
                         reviewRun.getReviewRunId());
+                reviewRunService.markNoChanged(reviewRun);
 
                 return;
             }
             /*
-             * Execute the complete review graph:
+             * Execute the complete review graph: Asynchronously
              *
              * Supervisor
              * ↓
@@ -222,40 +225,12 @@ public class WebhookService {
              * specialist execution results, review status and summary.
              */
 
-            ReviewResult reviewResult = reviewGraphService.startReview(
-                    reviewRun,
-                    changedFiles);
-
-            ReviewStatus reviewStatus = reviewResult.getReviewStatus();
-
-            if (reviewStatus == ReviewStatus.FAILED) {
-
-                log.error(
-                        "Review Graph failed for ReviewRun {}. Reason: {}",
-                        reviewRun.getReviewRunId(),
-                        reviewResult.getSummary());
-                return;
-
-            } else if (reviewStatus == ReviewStatus.PARTIALLY_COMPLETED) {
-
-                log.warn(
-                        "Review Graph partially completed for Review Run {}. Summary: {}",
-                        reviewRun.getReviewRunId(),
-                        reviewResult.getSummary());
-                return;
-
-            } else {
-
-                log.info(
-                        "Review Graph completed successfully for ReviewRun {}. {} findings",
-                        reviewRun.getReviewRunId(),
-                        reviewResult.getFindings().size());
-            }
+            reviewRunExecutor.enqueue(reviewRun, changedFiles);
 
         } catch (Exception e) {
 
             log.error(
-                    "Failed to execute review workflow for ReviewRun {}",
+                    "Failed to enqueue review workflow for ReviewRun {}",
                     reviewRun.getReviewRunId(),
                     e);
 

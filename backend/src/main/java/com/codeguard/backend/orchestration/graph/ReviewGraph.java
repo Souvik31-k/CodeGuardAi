@@ -11,9 +11,9 @@ import org.springframework.context.annotation.Configuration;
 import com.codeguard.backend.orchestration.nodes.AggregatorNode;
 import com.codeguard.backend.orchestration.nodes.DocumentationNode;
 import com.codeguard.backend.orchestration.nodes.QualityNode;
-import com.codeguard.backend.orchestration.nodes.SecurityNode;
 import com.codeguard.backend.orchestration.nodes.SupervisorNode;
 import com.codeguard.backend.orchestration.nodes.TestNode;
+import com.codeguard.backend.orchestration.nodes.securitynode.SecurityNode;
 import com.codeguard.backend.orchestration.state.ReviewState;
 
 @Configuration

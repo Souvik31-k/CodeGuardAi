@@ -79,4 +79,14 @@ public class ReviewRunService {
         return reviewRunRepository.save(reviewRun);
     }
 
+    @Transactional
+    public ReviewRun markNoChanged(ReviewRun reviewRun) {
+
+        reviewRun.setStatus(ReviewRun.Status.COMPLETED);
+
+        reviewRun.setCreatedAt(Instant.now());
+
+        return reviewRunRepository.save(reviewRun);
+    }
+
 }

@@ -11,6 +11,7 @@ import java.util.concurrent.TimeoutException;
 import org.bsc.langgraph4j.action.AsyncNodeAction;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import com.codeguard.backend.enums.AgentType;
@@ -43,7 +44,7 @@ public class TestNode implements AsyncNodeAction<ReviewState> {
         private final ExecutorService specialistExecutor;
 
         public TestNode(LlmProvider provider, TestPromptBuilder promptBuilder, ObjectMapper mapper,
-                        ExecutorService specialistExecutor) {
+                        @Qualifier("specialistExecutor") ExecutorService specialistExecutor) {
                 this.provider = provider;
                 this.promptBuilder = promptBuilder;
                 this.mapper = mapper;

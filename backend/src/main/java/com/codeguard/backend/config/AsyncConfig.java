@@ -9,8 +9,18 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class AsyncConfig {
 
-    @Bean(destroyMethod = "shutdown")
+    @Bean(destroyMethod = "shutdown", name = "specialistExecutor")
     public ExecutorService specialistExecutorService() {
         return Executors.newFixedThreadPool(8);
+    }
+
+    @Bean(name = "reviewExecutor")
+    public ExecutorService reviewExecutorService() {
+        return Executors.newFixedThreadPool(4);
+    }
+
+    @Bean(name = "semgrepExecutor")
+    public ExecutorService semgrepExecutorService() {
+        return Executors.newFixedThreadPool(2);
     }
 }
