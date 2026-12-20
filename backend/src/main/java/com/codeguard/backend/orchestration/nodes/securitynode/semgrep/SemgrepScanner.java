@@ -28,7 +28,7 @@ public class SemgrepScanner {
 
         ProcessBuilder builder = new ProcessBuilder(
                 "semgrep",
-                "--config=semgrep-test.yml",
+                "--config=auto",
                 "--json",
                 ".");
 

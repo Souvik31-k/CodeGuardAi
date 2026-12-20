@@ -1,7 +1,7 @@
 package com.codeguard.backend.orchestration.nodes.securitynode;
 
+import com.codeguard.backend.service.encryption.AesGcmEncryption;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -14,7 +14,6 @@ import org.bsc.langgraph4j.action.AsyncNodeAction;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import com.codeguard.backend.llm.LlmProvider;
@@ -53,15 +52,10 @@ public class SecurityNode implements AsyncNodeAction<ReviewState> {
     private final SemgrepMapper semgrepMapper;
     private final WorkSpaceService workSpaceService;
 
-    /***
-     * Temporary Test Repository path
-     */
-    @Value("${codeguard.test.repository-path}")
-    private String testRepositoryPath;
-
     public SecurityNode(SecurityPromptBuilder promptBuilder, LlmProvider provider, ObjectMapper mapper,
             @Qualifier("specialistExecutor") ExecutorService specialistExecutor,
-            SemgrepScanner semgrepScanner, SemgrepMapper semgrepMapper, WorkSpaceService workSpaceService) {
+            SemgrepScanner semgrepScanner, SemgrepMapper semgrepMapper, WorkSpaceService workSpaceService,
+            AesGcmEncryption aesGcmEncryption) {
         this.promptBuilder = promptBuilder;
         this.provider = provider;
         this.mapper = mapper;
@@ -121,11 +115,13 @@ public class SecurityNode implements AsyncNodeAction<ReviewState> {
          * For this first integration, we:
          *
          * 1. Create an isolated workspace.
-         * 2. Copy the local test repository into it.
-         * 3. Run Semgrep once.
-         * 4. Parse the JSON report.
-         * 5. Normalize Semgrep findings.
-         * 6. Log the normalized findings.
+         * 2. Clone pr head repository into it
+         * 3. Fetch the exact PR head Commit.
+         * 4. Checkout the exaxt commit into the repository.
+         * 5. Run Semgrep once.
+         * 6. Parse the JSON report.
+         * 7. Normalize Semgrep findings.
+         * 8. Log the normalized findings.
          *
          * We do NOT send the findings to the LLM yet.
          */
@@ -135,11 +131,13 @@ public class SecurityNode implements AsyncNodeAction<ReviewState> {
 
         try {
 
+            String headSha = state.headSha();
+
+            String headRepositoryUrl = state.headRepositoryUrl();
+
             workspace = workSpaceService.createWorkSpace();
 
-            workSpaceService.copyRepository(
-                    Paths.get(testRepositoryPath),
-                    workspace);
+            workSpaceService.prepareWorkSpace(headRepositoryUrl, headSha, workspace);
 
             SemgrepResult scanResult = semgrepScanner.scan(workspace);
 

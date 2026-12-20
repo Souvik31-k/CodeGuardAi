@@ -40,7 +40,3 @@ github:
   base-url: https://api.github.com
   api-version: 2026-03-10
   access-token: ${ACCESS_TOKEN}
-
-codeguard:
-  test:
-    repository-path: C:\\Users\\death\\Desktop\\New folder\\TCSIPA

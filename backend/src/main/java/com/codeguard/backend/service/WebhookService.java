@@ -135,7 +135,7 @@ public class WebhookService {
         String fullName = event.getRepository().getFullName();
         Long githubRepoId = event.getRepository().getId();
         Long pullRequestNumber = event.getPullRequest().getNumber();
-        String headSha = event.getPullRequest().getHead().getSha();
+        // String headSha = event.getPullRequest().getHead().getSha();
         // String baseSha = event.getPullRequest().getBase().getSha();
         log.info("Processing {} PR #{} for repository {} (GitHub ID: {})", action, pullRequestNumber, fullName,
                 githubRepoId);
@@ -192,9 +192,12 @@ public class WebhookService {
         Long pullRequestNumber = event.getPullRequest().getNumber();
         String headSha = event.getPullRequest().getHead().getSha();
 
+        String repositoryUrl = event.getPullRequest().getHead().getRepo().getCloneUrl();
+
         ReviewRun reviewRun = reviewRunService.createReviewRun(
                 pullRequestNumber,
                 headSha,
+                repositoryUrl,
                 repository);
 
         try {

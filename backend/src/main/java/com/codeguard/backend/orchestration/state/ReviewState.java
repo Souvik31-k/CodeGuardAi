@@ -18,6 +18,8 @@ public class ReviewState extends AgentState {
     public static final String REVIEW_RUN_ID = "reviewRunId";
     public static final String REPO_ID = "repoId";
     public static final String PULL_REQUEST_NUMBER = "pullRequestNumber";
+    public static final String HEAD_SHA = "headSha";
+    public static final String HEAD_REPOSITORY_URL = "headRepositoryUrl";
 
     public static final String CHANGED_FILES = "changedFiles";
     public static final String CLASSIFICATIONS = "classifications";
@@ -39,9 +41,14 @@ public class ReviewState extends AgentState {
 
             Map.entry(PULL_REQUEST_NUMBER, Channels.<Long>base(() -> 0L)),
 
+            Map.entry(HEAD_SHA, Channels.<String>base(() -> "")),
+
+            Map.entry(HEAD_REPOSITORY_URL, Channels.<String>base(() -> "")),
+
             Map.entry(CHANGED_FILES, Channels.<List<ChangedFile>>base(() -> List.<ChangedFile>of())),
 
-            Map.entry(CLASSIFICATIONS, Channels.<List<FileClassification>>base(() -> List.<FileClassification>of())),
+            Map.entry(CLASSIFICATIONS,
+                    Channels.<List<FileClassification>>base(() -> List.<FileClassification>of())),
 
             Map.entry(STATUS, Channels.<ClassificationStatus>base(() -> ClassificationStatus.PENDING)),
 
@@ -101,6 +108,16 @@ public class ReviewState extends AgentState {
     public Long pullRequestNumber() {
         return this.<Long>value(PULL_REQUEST_NUMBER)
                 .orElse(null);
+    }
+
+    public String headSha() {
+        return this.<String>value(HEAD_SHA)
+                .orElse("");
+    }
+
+    public String headRepositoryUrl() {
+        return this.<String>value(HEAD_REPOSITORY_URL)
+                .orElse("");
     }
 
     @SuppressWarnings("unchecked")

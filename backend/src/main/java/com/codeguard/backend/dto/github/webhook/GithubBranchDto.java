@@ -17,4 +17,6 @@ public class GithubBranchDto {
     private String ref;
 
     private String sha;
+
+    private GithubBranchRepo repo;
 }

@@ -23,4 +23,9 @@ public class AsyncConfig {
     public ExecutorService semgrepExecutorService() {
         return Executors.newFixedThreadPool(2);
     }
+
+    @Bean(name = "workSpaceExecutor")
+    public ExecutorService workSpaceExecutorService() {
+        return Executors.newFixedThreadPool(3);
+    }
 }

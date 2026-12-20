@@ -41,6 +41,8 @@ public class ReviewGraphService {
                 ReviewState.REVIEW_RUN_ID, reviewRun.getReviewRunId(),
                 ReviewState.REPO_ID, reviewRun.getRepository().getRepoId(),
                 ReviewState.PULL_REQUEST_NUMBER, reviewRun.getPullRequestNumber(),
+                ReviewState.HEAD_SHA, reviewRun.getCommitSha(),
+                ReviewState.HEAD_REPOSITORY_URL, reviewRun.getHeadRepositoryUrl(),
                 ReviewState.CHANGED_FILES, changedFiles);
 
         /**

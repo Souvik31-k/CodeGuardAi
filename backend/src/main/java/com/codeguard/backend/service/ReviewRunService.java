@@ -24,7 +24,8 @@ public class ReviewRunService {
         this.reviewRunRepository = reviewRunRepository;
     }
 
-    public ReviewRun createReviewRun(Long pullRequestNumber, String headSha, CodeRepository repository) {
+    public ReviewRun createReviewRun(Long pullRequestNumber, String headSha, String headRepositoryUrl,
+            CodeRepository repository) {
         // String baseSha = event.getPullRequest().getBase().getSha();
 
         Optional<ReviewRun> existing = reviewRunRepository.findByRepositoryAndCommitSha(repository, headSha);
@@ -46,6 +47,8 @@ public class ReviewRunService {
         review.setStatus(ReviewRun.Status.PENDING);
 
         review.setCommitSha(headSha);
+
+        review.setHeadRepositoryUrl(headRepositoryUrl);
 
         // Another request may insert the same ReviewRun after our existence check.
         // If that happens, the database UNIQUE constraint prevents
@@ -84,7 +87,7 @@ public class ReviewRunService {
 
         reviewRun.setStatus(ReviewRun.Status.COMPLETED);
 
-        reviewRun.setCreatedAt(Instant.now());
+        reviewRun.setFinishedAt(Instant.now());
 
         return reviewRunRepository.save(reviewRun);
     }
