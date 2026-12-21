@@ -26,15 +26,7 @@ public class SemgrepScanner {
 
     public SemgrepResult scan(Path workspace) throws IOException, InterruptedException {
 
-        ProcessBuilder builder = new ProcessBuilder(
-                "semgrep",
-                "--config=auto",
-                "--json",
-                ".");
-
-        builder.directory(workspace.toFile());
-
-        Process process = builder.start();
+        Process process = startProcess(workspace);
 
         StringBuilder stdout = new StringBuilder();
         StringBuilder stderr = new StringBuilder();
@@ -118,5 +110,15 @@ public class SemgrepScanner {
                 exitCode,
                 stdout.toString(),
                 stderr.toString());
+    }
+
+    protected Process startProcess(Path workspace) throws IOException {
+        ProcessBuilder builder = new ProcessBuilder(
+                "semgrep",
+                "--config=auto",
+                "--json",
+                ".");
+        builder.directory(workspace.toFile());
+        return builder.start();
     }
 }

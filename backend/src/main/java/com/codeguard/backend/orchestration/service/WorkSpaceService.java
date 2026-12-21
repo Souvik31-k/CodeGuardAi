@@ -15,6 +15,9 @@ import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
+import lombok.extern.slf4j.Slf4j;
+
+@Slf4j
 @Component
 public class WorkSpaceService {
 
@@ -94,17 +97,15 @@ public class WorkSpaceService {
                     .forEach(path -> {
 
                         try {
-
+                            path.toFile().setWritable(true);
                             Files.deleteIfExists(path);
-
                         } catch (Exception e) {
-
-                            // TODO: handle exception
+                            log.warn("Failed to delete workspace path: {}", path, e);
                         }
 
                     });
         } catch (IOException e) {
-            // TODO: Handle Exception
+            log.warn("Failed to walk workspace directory for cleanup: {}", workspace, e);
         }
     }
 

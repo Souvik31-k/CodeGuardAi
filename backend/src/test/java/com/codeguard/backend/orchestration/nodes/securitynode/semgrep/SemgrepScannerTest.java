@@ -1,100 +1,116 @@
 package com.codeguard.backend.orchestration.nodes.securitynode.semgrep;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
-import java.nio.file.Files;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.junit.jupiter.api.io.TempDir;
 
-import com.codeguard.backend.orchestration.nodes.securitynode.semgrep.dto.SemgrepFindings;
 import com.codeguard.backend.orchestration.nodes.securitynode.semgrep.dto.SemgrepReport;
 import com.codeguard.backend.orchestration.nodes.securitynode.semgrep.dto.SemgrepResult;
-import com.codeguard.backend.orchestration.service.WorkSpaceService;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-@org.springframework.test.context.junit.jupiter.SpringJUnitConfig(classes = {
-                com.codeguard.backend.config.AsyncConfig.class,
-                com.codeguard.backend.config.JacksonConfig.class,
-                com.codeguard.backend.orchestration.nodes.securitynode.semgrep.SemgrepScanner.class,
-                com.codeguard.backend.orchestration.service.WorkSpaceService.class
-})
 public class SemgrepScannerTest {
 
-        private final SemgrepScanner semgrepScanner;
-        private final ObjectMapper objectMapper;
-        private final WorkSpaceService workSpaceService;
+    private ExecutorService executor;
+    private ObjectMapper objectMapper;
 
-        @Autowired
-        public SemgrepScannerTest(SemgrepScanner semgrepScanner, ObjectMapper objectMapper,
-                        WorkSpaceService workSpaceService) {
-                this.semgrepScanner = semgrepScanner;
-                this.objectMapper = objectMapper;
-                this.workSpaceService = workSpaceService;
-        }
+    @BeforeEach
+    void setUp() {
+        executor = Executors.newFixedThreadPool(2);
+        objectMapper = new ObjectMapper()
+                .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    }
 
-        @Test
-        void runSemgremAgainstRepositoryTest() throws Exception {
+    @AfterEach
+    void tearDown() {
+        executor.shutdownNow();
+    }
 
-                Path sourceRepository = Paths.get("C:\\Users\\death\\Desktop\\New folder\\TCSIPA");
-
-                Path workspace = workSpaceService.createWorkSpace();
-
-                try {
-                        workSpaceService.copyRepository(sourceRepository, workspace);
-
-                        SemgrepResult result = semgrepScanner.scan(workspace);
-
-                        String stdout = result.getStdout();
-
-                        SemgrepReport report = objectMapper.readValue(stdout, SemgrepReport.class);
-
-                        System.out.println("========== EXIT CODE ==========");
-                        System.out.println(result.getExitCode());
-
-                        System.out.println("========== STDOUT ==========");
-                        System.out.println(result.getStdout());
-
-                        System.out.println("========== STDERR ==========");
-                        System.out.println(result.getStderr());
-
-                        assertNotNull(result);
-                        assertNotNull(result.getStdout());
-                        assertNotNull(result.getStderr());
-
-                        System.out.println("Semgrep version: " + report.getVersion());
-
-                        System.out.println("Findings: " + report.getResults().size());
-
-                        for (SemgrepFindings finding : report.getResults()) {
-
-                                System.out.println(
-                                                "Rule: " + finding.getCheck_id());
-
-                                System.out.println(
-                                                "File: " + finding.getPath());
-
-                                System.out.println(
-                                                "Line: " + finding.getStart().getLine());
-
-                                System.out.println(
-                                                "Message: " + finding.getExtra().getMessage());
-
-                                System.out.println(
-                                                "Severity: " + finding.getExtra().getSeverity());
-                        }
-                } finally {
-
-                        workSpaceService.cleanup(workspace);
-
-                        assertFalse(
-                                Files.exists(workspace)
-                        );
+    @Test
+    void scanCapturesStdoutStderrAndExitCode(@TempDir Path workspace) throws Exception {
+        String sampleJson = """
+                {
+                  "version": "1.90.0",
+                  "results": [
+                    {
+                      "check_id": "java.lang.security.audit.sql-injection",
+                      "path": "Sample.java",
+                      "start": { "line": 12 },
+                      "extra": { "message": "Possible SQL injection", "severity": "ERROR" }
+                    }
+                  ]
                 }
+                """;
 
-        }
+        Process mockProcess = mock(Process.class);
+        when(mockProcess.getInputStream()).thenReturn(streamOf(sampleJson));
+        when(mockProcess.getErrorStream()).thenReturn(streamOf(""));
+        when(mockProcess.waitFor(20L, TimeUnit.SECONDS)).thenReturn(true);
+        when(mockProcess.waitFor()).thenReturn(0);
+        when(mockProcess.exitValue()).thenReturn(0);
 
+        SemgrepScanner scanner = new SemgrepScanner(executor) {
+            @Override
+            protected Process startProcess(Path ws) throws IOException {
+                assertEquals(workspace, ws);
+                return mockProcess;
+            }
+        };
+
+        SemgrepResult result = scanner.scan(workspace);
+
+        assertNotNull(result);
+        assertEquals(0, result.getExitCode());
+        assertEquals("", result.getStderr());
+
+        SemgrepReport report = objectMapper.readValue(result.getStdout(), SemgrepReport.class);
+        assertEquals("1.90.0", report.getVersion());
+        assertEquals(1, report.getResults().size());
+        assertEquals("java.lang.security.audit.sql-injection", report.getResults().get(0).getCheck_id());
+        assertEquals(12, report.getResults().get(0).getStart().getLine());
+        assertEquals("ERROR", report.getResults().get(0).getExtra().getSeverity());
+    }
+
+    @Test
+    void scanThrowsAndDestroysProcessOnTimeout(@TempDir Path workspace) throws Exception {
+        Process mockProcess = mock(Process.class);
+        when(mockProcess.getInputStream()).thenReturn(streamOf(""));
+        when(mockProcess.getErrorStream()).thenReturn(streamOf(""));
+        when(mockProcess.waitFor(20L, TimeUnit.SECONDS)).thenReturn(false);
+        when(mockProcess.isAlive()).thenReturn(true);
+
+        SemgrepScanner scanner = new SemgrepScanner(executor) {
+            @Override
+            protected Process startProcess(Path ws) {
+                return mockProcess;
+            }
+        };
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> scanner.scan(workspace));
+        assertTrue(ex.getMessage().contains("timed out"));
+        verify(mockProcess).destroy();
+        verify(mockProcess).destroyForcibly();
+    }
+
+    private static InputStream streamOf(String text) {
+        return new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8));
+    }
 }
