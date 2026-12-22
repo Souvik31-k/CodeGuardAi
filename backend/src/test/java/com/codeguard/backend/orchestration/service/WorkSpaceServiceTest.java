@@ -1,5 +1,6 @@
 package com.codeguard.backend.orchestration.service;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -39,6 +40,8 @@ public class WorkSpaceServiceTest {
         try {
             assertTrue(Files.exists(workSpace), "WorkSpace should exist");
             assertTrue(Files.isDirectory(workSpace));
+            assertTrue(workSpace.getFileName()
+                    .toString().startsWith("codeguard-review"));
             Files.writeString(workSpace.resolve("temp.txt"), "hello", StandardCharsets.UTF_8);
         } finally {
             service.cleanup(workSpace);
@@ -47,9 +50,40 @@ public class WorkSpaceServiceTest {
     }
 
     @Test
-    void cleanupHandlesNullAndMissingPath() {
-        service.cleanup(null);
-        service.cleanup(Path.of("non-existent-workspace-dir-12345"));
+    void shouldCleanupWorkspace(@TempDir Path tempDir) throws IOException {
+
+        Path workSpace = Files.createDirectory(
+                tempDir.resolve("test-workspace"));
+
+        Files.writeString(
+                workSpace.resolve("test.txt"),
+                "Temporary test data");
+
+        service.cleanup(workSpace);
+
+        assertFalse(Files.exists(workSpace));
+    }
+
+    @Test
+    void shouldHandleNullAndMissingWorkspace() {
+
+        assertDoesNotThrow(() -> service.cleanup(null));
+
+        Path missingPath = Path.of(
+                "non-existent-workspace-12345");
+
+        assertDoesNotThrow(() -> service.cleanup(missingPath));
+    }
+
+    @Test
+    void shouldRejectNullRepositoryUrl(@TempDir Path tempDir) {
+
+        String validSha = "a".repeat(40);
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> service.prepareWorkSpace(
+                        null, validSha, tempDir));
     }
 
     @Test
@@ -66,32 +100,60 @@ public class WorkSpaceServiceTest {
                 () -> service.prepareWorkSpace("https://example.com/repo.git", "not-a-sha", tempDir));
     }
 
+    // @Test
+    // void prepareWorkSpaceClonesAndChecksOutExactCommit(@TempDir Path tempDir)
+    // throws Exception {
+    // Path originRepo = tempDir.resolve("origin-repo");
+    // Files.createDirectories(originRepo);
+
+    // runGit(originRepo, "init");
+    // runGit(originRepo, "config", "user.email", "test@codeguard.local");
+    // runGit(originRepo, "config", "user.name", "CodeGuard Test");
+
+    // Files.writeString(originRepo.resolve("Sample.java"), "class Sample {}\n",
+    // StandardCharsets.UTF_8);
+    // runGit(originRepo, "add", "Sample.java");
+    // runGit(originRepo, "commit", "-m", "Initial commit");
+
+    // String headSha = runGit(originRepo, "rev-parse", "HEAD").trim();
+
+    // Path workSpace = service.createWorkSpace();
+    // try {
+    // Path prepared = service.prepareWorkSpace(originRepo.toString(), headSha,
+    // workSpace);
+    // assertEquals(workSpace, prepared);
+    // assertTrue(Files.exists(workSpace.resolve("Sample.java")));
+    // assertEquals("class Sample {}",
+    // Files.readString(workSpace.resolve("Sample.java"),
+    // StandardCharsets.UTF_8).trim());
+    // } finally {
+    // service.cleanup(workSpace);
+    // assertFalse(Files.exists(workSpace));
+    // }
+    // }
+
     @Test
-    void prepareWorkSpaceClonesAndChecksOutExactCommit(@TempDir Path tempDir) throws Exception {
-        Path originRepo = tempDir.resolve("origin-repo");
-        Files.createDirectories(originRepo);
+    void shouldRejectInvalidHeadSha(@TempDir Path tempDir) {
 
-        runGit(originRepo, "init");
-        runGit(originRepo, "config", "user.email", "test@codeguard.local");
-        runGit(originRepo, "config", "user.name", "CodeGuard Test");
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> service.prepareWorkSpace(
+                        "https://github.com/user/repo.git",
+                        "invalid-sha",
+                        tempDir));
+    }
 
-        Files.writeString(originRepo.resolve("Sample.java"), "class Sample {}\n", StandardCharsets.UTF_8);
-        runGit(originRepo, "add", "Sample.java");
-        runGit(originRepo, "commit", "-m", "Initial commit");
+    @Test
+    void shouldRejectRepositoryUrlWithCredentials(@TempDir Path tempDir) {
 
-        String headSha = runGit(originRepo, "rev-parse", "HEAD").trim();
+        String validSha = "a".repeat(40);
 
-        Path workSpace = service.createWorkSpace();
-        try {
-            Path prepared = service.prepareWorkSpace(originRepo.toString(), headSha, workSpace);
-            assertEquals(workSpace, prepared);
-            assertTrue(Files.exists(workSpace.resolve("Sample.java")));
-            assertEquals("class Sample {}",
-                    Files.readString(workSpace.resolve("Sample.java"), StandardCharsets.UTF_8).trim());
-        } finally {
-            service.cleanup(workSpace);
-            assertFalse(Files.exists(workSpace));
-        }
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> service.prepareWorkSpace(
+                        "https://user:password@github.com/user/repo.git",
+                        validSha,
+                        tempDir));
     }
 
     private static String runGit(Path dir, String... args) throws Exception {

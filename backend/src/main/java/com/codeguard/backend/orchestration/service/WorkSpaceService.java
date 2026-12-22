@@ -4,12 +4,16 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Stream;
 
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -23,6 +27,7 @@ public class WorkSpaceService {
 
     private static final String WORKSPACE_PREFIX = "codeguard-review";
     private static final long GIT_TIMEOUT_SEC = 60;
+    private static final long STREAM_TIMEOUT_SEC = 10;
 
     private final ExecutorService workSpaceExecutor;
 
@@ -37,34 +42,60 @@ public class WorkSpaceService {
         return Files.createTempDirectory(WORKSPACE_PREFIX);
     }
 
-    /***
-     * Clones the Pull Request Repository
-     * Fetch exact Head Sha
-     * Copy the exact Sha into the temporary folder
+    /**
+     * Prepares the workspace for a Pull Request review.
+     *
+     * 1. Validates the repository URL.
+     * 2. Validates the requested HEAD SHA.
+     * 3. Clones the repository without checking out a branch.
+     * 4. Fetches the exact HEAD commit.
+     * 5. Checks out that commit in detached HEAD mode.
+     * 6. Verifies that the checked-out SHA matches the requested SHA.
+     *
+     * If preparation fails, the workspace is cleaned up.
      */
     public Path prepareWorkSpace(
             String repositoryUrl,
             String headSha,
             Path workSpace) {
 
-        validateRepositoryUrl(repositoryUrl);
-
-        validateHeadSha(headSha);
-
         boolean success = false;
 
         try {
 
-            cloneRepository(repositoryUrl, workSpace);
+            if (workSpace == null) {
+                throw new IllegalArgumentException(
+                        "WorkSpace path cannot be null");
+            }
+
+            if (!Files.isDirectory(workSpace)) {
+                throw new IllegalArgumentException(
+                        "Workspace directory does not exist.");
+            }
+
+            String validatedRepositoryUrl = validateRepositoryUrl(repositoryUrl);
+
+            validateHeadSha(headSha);
+
+            cloneRepository(validatedRepositoryUrl, workSpace);
 
             fetchHeadCommit(workSpace, headSha);
 
             checkoutCommit(workSpace, headSha);
 
+            verifyCheckout(workSpace, headSha);
+
             success = true;
 
+            log.info(
+                    "Workspace successfully prepared for commit {}",
+                    headSha);
+
             return workSpace;
+
         } catch (IOException | InterruptedException e) {
+
+            Thread.currentThread().interrupt();
 
             throw new IllegalStateException(
                     "Failed to clone repository from the Pull Request Sha",
@@ -117,7 +148,7 @@ public class WorkSpaceService {
                 "clone",
                 "--no-checkout",
                 repositoryUrl,
-                workSpace.toString());
+                workSpace.toAbsolutePath().toString());
     }
 
     private void fetchHeadCommit(Path workSpace, String headSha) throws IOException, InterruptedException {
@@ -141,7 +172,7 @@ public class WorkSpaceService {
                 headSha);
     }
 
-    private void validateRepositoryUrl(String repositoryUrl) {
+    private String validateRepositoryUrl(String repositoryUrl) {
 
         if (repositoryUrl == null
                 || repositoryUrl.isBlank()) {
@@ -149,6 +180,79 @@ public class WorkSpaceService {
             throw new IllegalArgumentException(
                     "Invalid Repository Url");
         }
+
+        String url = repositoryUrl.trim();
+
+        // Reject option-like input.
+        if (url.startsWith("-")) {
+
+            throw new IllegalArgumentException(
+                    "Repository URL cannot start with '-'.");
+        }
+
+        URI uri;
+
+        try {
+
+            uri = new URI(url);
+        } catch (URISyntaxException e) {
+
+            throw new IllegalArgumentException(
+                    "Invalid repository URL.", e);
+        }
+
+        // Only Https is supported
+        if (!"https".equalsIgnoreCase(uri.getScheme())) {
+
+            throw new IllegalArgumentException("Only Https repository URLs are allowed.");
+        }
+
+        // Validate hostname.
+        if (uri.getHost() == null || uri.getHost().isBlank()) {
+
+            throw new IllegalArgumentException("Repository Url must contain a valid hostname.");
+
+        }
+
+        // Currently support only github
+
+        if (!"github.com".equalsIgnoreCase(uri.getHost())) {
+
+            throw new IllegalArgumentException(
+                    "Repository must be hosted on github.com");
+        }
+
+        if (uri.getRawUserInfo() != null) {
+
+            throw new IllegalArgumentException("Repository URL must not contain embedded credentials.");
+        }
+
+        // Reject custom ports
+        if (uri.getPort() != -1) {
+
+            throw new IllegalArgumentException(
+                    "Custom ports are not allowed in repository URLs.");
+        }
+
+        // Reject query parameters and fragments.
+        if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
+
+            throw new IllegalArgumentException(
+                    "Repository URL cannot contain query parameters or fragments.");
+        }
+
+        String repositoryPath = uri.getPath();
+
+        if (repositoryPath == null
+                || repositoryPath.isBlank()
+                || !repositoryPath.matches(
+                        "^/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\\.git)?/?$")) {
+
+            throw new IllegalArgumentException(
+                    "Repository URL must contain a repository path.");
+        }
+
+        return url;
     }
 
     private void validateHeadSha(String headSha) {
@@ -162,12 +266,9 @@ public class WorkSpaceService {
         }
     }
 
-    private void runGitCommand(
+    private String runGitCommand(
             Path workDirectory,
             String... command) throws IOException, InterruptedException {
-
-        StringBuilder stdout = new StringBuilder();
-        StringBuilder stderr = new StringBuilder();
 
         ProcessBuilder builder = new ProcessBuilder(command);
 
@@ -175,57 +276,89 @@ public class WorkSpaceService {
 
         Process process = builder.start();
 
-        Future<?> stdoutFuture = workSpaceExecutor.submit(() -> readStream(process.getInputStream(), stdout));
-
-        Future<?> stderrFuture = workSpaceExecutor.submit(() -> readStream(process.getErrorStream(), stderr));
-
-        boolean finished = process.waitFor(GIT_TIMEOUT_SEC, TimeUnit.SECONDS);
-
-        if (!finished) {
-
-            process.destroy();
-
-            if (!process.waitFor(2, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                process.waitFor();
-            }
-
-            throw new IllegalStateException(
-                    "Git command timed out: "
-                            + String.join(" ", command));
-        }
-
-        int exitValue = process.exitValue();
+        Future<String> stdoutFuture = null;
+        Future<String> stderrFuture = null;
 
         try {
 
-            stdoutFuture.get();
-            stderrFuture.get();
+            // Consume stdout and stderr concurrently.
+            stdoutFuture = workSpaceExecutor.submit(
+                    () -> readStream(process.getInputStream()));
 
-        } catch (Exception e) {
+            stderrFuture = workSpaceExecutor.submit(
+                    () -> readStream(process.getErrorStream()));
 
-            throw new IllegalStateException(
-                    "Failed while reading Git output",
-                    e);
+            boolean finished = process.waitFor(
+                    GIT_TIMEOUT_SEC,
+                    TimeUnit.SECONDS);
 
+            if (!finished) {
+
+                process.destroy();
+
+                if (!process.waitFor(2, TimeUnit.SECONDS)) {
+
+                    process.destroyForcibly();
+
+                    process.waitFor();
+                }
+
+                throw new IllegalStateException(
+                        "Git command timed out: "
+                                + String.join(" ", command));
+            }
+
+            int exitValue = process.exitValue();
+
+            // Wait for both stream readers to finish.
+            String stdout = awaitOutput(stdoutFuture, "stdout");
+
+            String stderr = awaitOutput(stderrFuture, "stderr");
+
+            if (exitValue != 0) {
+
+                throw new IllegalStateException(
+                        "Git command failed with exit code "
+                                + exitValue
+                                + "\nCommand: "
+                                + String.join(" ", command)
+                                + "\nSTDERR:\n"
+                                + stderr);
+            }
+
+            return stdout;
+
+        } catch (InterruptedException e) {
+
+            process.destroyForcibly();
+
+            throw e;
+
+        } finally {
+
+            // Make sure no Git process is left running.
+            if (process.isAlive()) {
+
+                process.destroyForcibly();
+            }
+
+            if (stdoutFuture != null) {
+                stdoutFuture.cancel(true);
+            }
+
+            if (stderrFuture != null) {
+                stderrFuture.cancel(true);
+            }
         }
-
-        if (exitValue != 0) {
-
-            throw new IllegalStateException(
-                    "Git command failed with exit code "
-                            + exitValue
-                            + "\nCommand: "
-                            + String.join(" ", command)
-                            + "\nSTDERR:\n"
-                            + stderr);
-        }
-
     }
 
-    private void readStream(
-            InputStream inputStream,
-            StringBuilder output) {
+    /**
+     * Reads an input stream completely.
+     */
+    private String readStream(
+            InputStream inputStream) throws IOException {
+
+        StringBuilder output = new StringBuilder();
 
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(
@@ -239,10 +372,57 @@ public class WorkSpaceService {
                 output.append(line)
                         .append(System.lineSeparator());
             }
+        }
 
-        } catch (IOException e) {
+        return output.toString();
+    }
+
+    /**
+     * Verifies that Git checked out the exact requested commit.
+     */
+
+    private void verifyCheckout(
+            Path workSpace,
+            String expectedHeadSha) throws IOException, InterruptedException {
+
+        String actualHeadSha = runGitCommand(
+                workSpace,
+                "git",
+                "rev-parse",
+                "HEAD").trim();
+
+        if (!actualHeadSha.equalsIgnoreCase(expectedHeadSha)) {
+
             throw new IllegalStateException(
-                    "Failed to read Git process Output",
+                    "Checked-out commit does not match requested HEAD SHA.");
+
+        }
+
+    }
+
+    /**
+     * Reads the completed output from an asynchronous stream reader.
+     */
+    private String awaitOutput(
+            Future<String> future,
+            String streamName) throws IOException, InterruptedException {
+
+        try {
+
+            return future.get(
+                    STREAM_TIMEOUT_SEC,
+                    TimeUnit.SECONDS);
+
+        } catch (ExecutionException e) {
+
+            throw new IOException(
+                    "Failed while reading Git " + streamName,
+                    e.getCause());
+
+        } catch (TimeoutException e) {
+
+            throw new IOException(
+                    "Timed out while reading Git " + streamName,
                     e);
         }
     }
